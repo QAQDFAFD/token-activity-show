@@ -32,7 +32,7 @@ public struct CursorIdentity: Sendable, Equatable {
         return CursorIdentity(
             subject: subject,
             email: JSONValue.string(payload["email"]),
-            expiry: (payload["exp"] as? Double).map { Date(timeIntervalSince1970: $0) },
+            expiry: JSONValue.double(payload["exp"]).map { Date(timeIntervalSince1970: $0) },
             accessToken: token)
     }
 

@@ -2,6 +2,12 @@
 
 These rules apply to every change in this repository. A change is not complete until the required tests pass.
 
+## Provider access rules (non-negotiable)
+
+- 无论后续做任何优化，都不得通过反向代理、第三方中转、非官方接口或服务商官方禁止的方式查询额度。
+- 例如：不得通过反向代理或中转方式查询 Antigravity / `agy` 等服务的额度；这类方式容易导致账号被封禁。
+- 只能使用服务商官方客户端、官方接口或本机已登录凭据的正常读取路径；新增或修改 provider 前必须先确认方案符合服务商的使用条款。
+
 ## Required gates
 
 - **Any code change**: `swift test` (or `make test`) must pass.

@@ -7,6 +7,8 @@ struct ProviderCardView: View {
     let now: Date
     let displayMode: UsageDisplayMode
 
+    @State private var hovering = false
+
     private var tint: Color {
         Color(hex: report.info.tintHex)
     }
@@ -40,6 +42,20 @@ struct ProviderCardView: View {
                     PlanPill(text: plan)
                 }
                 Spacer(minLength: 0)
+                if let url = self.report.info.dashboardURL {
+                    Button {
+                        NSWorkspace.shared.open(url)
+                    } label: {
+                        Image(systemName: "arrow.up.right")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(self.hovering ? Color.primary : Color.secondary.opacity(0.65))
+                            .frame(width: 16, height: 16)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("打开 \(self.report.info.shortName) 用量页面")
+                    .accessibilityLabel("打开 \(self.report.info.name) 用量页面")
+                }
             }
 
             if !snapshot.windows.isEmpty {
@@ -75,7 +91,9 @@ struct ProviderCardView: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 9)
+        .background(Color.primary.opacity(self.hovering ? 0.025 : 0))
         .contentShape(Rectangle())
+        .onHover { self.hovering = $0 }
         .contextMenu {
             if let url = self.report.info.dashboardURL {
                 Button("打开用量页面") {
@@ -206,5 +224,6 @@ private struct UsageBar: View {
             }
         }
         .frame(height: 3.5)
+        .accessibilityHidden(true)
     }
 }

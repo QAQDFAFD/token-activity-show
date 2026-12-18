@@ -70,7 +70,7 @@ public enum JWT {
     }
 
     public static func expiry(_ token: String?) -> Date? {
-        guard let exp = self.payload(token)?["exp"] as? Double else { return nil }
+        guard let exp = JSONValue.double(self.payload(token)?["exp"]), exp > 0 else { return nil }
         return Date(timeIntervalSince1970: exp)
     }
 

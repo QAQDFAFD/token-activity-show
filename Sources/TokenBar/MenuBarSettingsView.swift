@@ -72,6 +72,7 @@ struct MenuBarSettingsView: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityLabel("返回")
             Text("菜单栏显示")
                 .font(.system(size: 13, weight: .semibold))
             Spacer()

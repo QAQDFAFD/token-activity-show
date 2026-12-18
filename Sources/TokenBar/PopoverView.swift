@@ -11,7 +11,7 @@ struct PopoverView: View {
     @State private var now = Date()
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
 
-    private let timer = Timer.publish(every: 30, on: .main, in: .common).autoconnect()
+    private static let timer = Timer.publish(every: 30, on: .main, in: .common).autoconnect()
 
     init(store: UsageStore, forMeasurement: Bool = false) {
         self.store = store
@@ -36,7 +36,13 @@ struct PopoverView: View {
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
         }
-        .onReceive(self.timer) { now = $0 }
+        .onReceive(Self.timer) { now in
+            self.now = now
+            let enabled = SMAppService.mainApp.status == .enabled
+            if self.launchAtLogin != enabled {
+                self.launchAtLogin = enabled
+            }
+        }
         .onAppear {
             self.launchAtLogin = SMAppService.mainApp.status == .enabled
         }
@@ -71,6 +77,7 @@ struct PopoverView: View {
             .labelsHidden()
             .controlSize(.mini)
             .frame(width: 92)
+            .accessibilityLabel("额度显示方式")
             Button {
                 Task { await self.store.refresh(manual: true) }
             } label: {
@@ -87,7 +94,9 @@ struct PopoverView: View {
             }
             .buttonStyle(.plain)
             .disabled(self.store.isRefreshing)
-            .help("立即刷新")
+            .keyboardShortcut("r", modifiers: .command)
+            .help("立即刷新 (⌘R)")
+            .accessibilityLabel("刷新额度")
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
@@ -155,12 +164,22 @@ struct PopoverView: View {
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
-            Button("刷新") {
+            Button {
                 Task { await self.store.refresh(manual: true) }
+            } label: {
+                Text(self.store.isRefreshing ? "正在刷新…" : "重新刷新")
+                    .font(.system(size: 10.5, weight: .medium))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background {
+                        Capsule(style: .continuous)
+                            .fill(Color.primary.opacity(0.07))
+                    }
+                    .contentShape(Capsule(style: .continuous))
             }
             .buttonStyle(.plain)
-            .font(.system(size: 10.5))
-            .foregroundStyle(.secondary)
+            .disabled(self.store.isRefreshing)
+            .accessibilityLabel("重新刷新")
         }
         .frame(maxWidth: .infinity)
         .padding(18)
@@ -266,6 +285,7 @@ struct PopoverView: View {
         .menuIndicator(.hidden)
         .fixedSize()
         .help("设置")
+        .accessibilityLabel("设置")
     }
 
     private func setLaunchAtLogin(_ enabled: Bool) {
@@ -286,17 +306,46 @@ private struct LoginCommandRow: View {
     let command: String
     let label: String
 
+    @State private var copied = false
+    @State private var hovering = false
+
     var body: some View {
-        HStack(spacing: 6) {
-            Text(self.label)
-                .font(.system(size: 10))
-                .foregroundStyle(.secondary)
-                .frame(width: 104, alignment: .leading)
-            Text(self.command)
-                .font(.system(size: 10, design: .monospaced))
-                .foregroundStyle(.primary.opacity(0.75))
-                .lineLimit(1)
-            Spacer(minLength: 0)
+        Button {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(self.command, forType: .string)
+            self.copied = true
+            Task {
+                try? await Task.sleep(for: .seconds(1.4))
+                self.copied = false
+            }
+        } label: {
+            HStack(spacing: 6) {
+                Text(self.label)
+                    .font(.system(size: 10))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 86, alignment: .leading)
+                Text(self.command)
+                    .font(.system(size: 9.5, design: .monospaced))
+                    .foregroundStyle(.primary.opacity(0.78))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.78)
+                Spacer(minLength: 0)
+                Image(systemName: self.copied ? "checkmark" : "doc.on.doc")
+                    .font(.system(size: 9, weight: .medium))
+                    .foregroundStyle(self.copied ? Color.accentColor : Color.secondary.opacity(self.hovering ? 0.9 : 0.45))
+                    .frame(width: 13, height: 13)
+            }
+            .padding(.horizontal, 4)
+            .padding(.vertical, 2)
+            .background {
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .fill(Color.primary.opacity(self.hovering ? 0.05 : 0))
+            }
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .onHover { self.hovering = $0 }
+        .help(self.copied ? "已复制" : "点击复制 \(self.command)")
+        .accessibilityLabel("复制 \(self.label) 登录命令 \(self.command)")
     }
 }

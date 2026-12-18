@@ -44,6 +44,16 @@ final class FormattingTests: XCTestCase {
         XCTAssertEqual(UsageDisplayMode.remaining.percent(used: 100), 0)
         XCTAssertNil(UsageDisplayMode.remaining.percent(used: nil))
     }
+
+    func testJWTExpiryParsesNumericClaim() {
+        let payload = Data("{\"exp\":1800000000}".utf8)
+            .base64EncodedString()
+            .replacingOccurrences(of: "=", with: "")
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+        let expiry = JWT.expiry("header.\(payload).signature")
+        XCTAssertEqual(expiry?.timeIntervalSince1970, 1_800_000_000)
+    }
 }
 
 final class TokenStoreTests: XCTestCase {

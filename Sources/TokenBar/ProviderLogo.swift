@@ -3,12 +3,21 @@ import SwiftUI
 import TokenBarCore
 
 enum ProviderIconAssets {
-    static func image(for id: ProviderID) -> NSImage? {
-        let name = "ProviderIcon-\(id.rawValue)"
-        guard let url = Bundle.module.url(forResource: name, withExtension: "png") else {
-            return nil
+    private static let images: [ProviderID: NSImage] = {
+        var images: [ProviderID: NSImage] = [:]
+        for id in ProviderID.allCases {
+            let name = "ProviderIcon-\(id.rawValue)"
+            if let url = Bundle.module.url(forResource: name, withExtension: "png"),
+               let image = NSImage(contentsOf: url)
+            {
+                images[id] = image
+            }
         }
-        return NSImage(contentsOf: url)
+        return images
+    }()
+
+    static func image(for id: ProviderID) -> NSImage? {
+        self.images[id]
     }
 
     /// Monochrome official glyphs are rendered as template images so they adapt to light/dark mode.

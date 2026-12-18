@@ -8,38 +8,62 @@ public enum ProbeRunner {
     {
         let adapters = ProviderRegistry.adapters(paths: paths)
             .filter { provider == nil || $0.info.id == provider }
-
-        var lines: [String] = []
-        if !json {
-            lines.append("TokenBar probe · 不输出 token / 邮箱 / 对话内容")
+        let lines = await self.run(adapters: adapters, json: json)
+        if json {
+            return lines.joined(separator: "\n")
         }
+        return (["TokenBar probe · 不输出 token / 邮箱 / 对话内容"] + lines)
+            .joined(separator: "\n")
+    }
 
-        for adapter in adapters {
-            let detection = adapter.detect()
-            switch detection {
-            case .notInstalled:
-                if !json {
-                    lines.append("\(adapter.info.id.rawValue.padding(toLength: 9, withPad: " ", startingAt: 0)) 未检测到")
-                }
-            case let .needsLogin(hint):
-                if !json {
-                    lines.append("\(adapter.info.id.rawValue.padding(toLength: 9, withPad: " ", startingAt: 0)) 需要登录  \(hint)")
-                }
-            case let .available(source):
-                let report = await adapter.fetch()
-                if json {
-                    lines.append(Self.jsonLine(report: report, detection: "available(\(source))"))
-                } else {
-                    lines.append(Self.textLine(report: report, source: source))
+    static func run(adapters: [any ProviderAdapter], json: Bool) async -> [String] {
+        let entries = await withTaskGroup(of: (Int, String?).self) { group in
+            for (index, adapter) in adapters.enumerated() {
+                group.addTask {
+                    let detection = adapter.detect()
+                    switch detection {
+                    case .notInstalled:
+                        if json {
+                            return (index, Self.jsonLine(
+                                info: adapter.info,
+                                detection: "notInstalled",
+                                state: "notInstalled"))
+                        }
+                        return (index, "\(Self.prefix(adapter.info)) 未检测到")
+                    case let .needsLogin(hint):
+                        if json {
+                            return (index, Self.jsonLine(
+                                info: adapter.info,
+                                detection: "needsLogin",
+                                state: "needsLogin",
+                                hint: hint))
+                        }
+                        return (index, "\(Self.prefix(adapter.info)) 需要登录  \(hint)")
+                    case let .available(source):
+                        let report = await adapter.fetch()
+                        if json {
+                            return (index, Self.jsonLine(report: report, detection: "available(\(source))"))
+                        }
+                        return (index, Self.textLine(report: report, source: source))
+                    }
                 }
             }
-        }
 
-        return lines.joined(separator: "\n")
+            var collected: [(Int, String?)] = []
+            for await entry in group {
+                collected.append(entry)
+            }
+            return collected.sorted { $0.0 < $1.0 }
+        }
+        return entries.compactMap { $0.1 }
+    }
+
+    private static func prefix(_ info: ProviderInfo) -> String {
+        info.id.rawValue.padding(toLength: 9, withPad: " ", startingAt: 0)
     }
 
     private static func textLine(report: ProviderReport, source: String) -> String {
-        let prefix = report.info.id.rawValue.padding(toLength: 9, withPad: " ", startingAt: 0)
+        let prefix = self.prefix(report.info)
         switch report.state {
         case let .ok(snapshot):
             let windows = snapshot.windows.map { window in
@@ -66,7 +90,7 @@ public enum ProbeRunner {
         switch report.state {
         case let .ok(snapshot):
             payload["state"] = "ok"
-            payload["plan"] = snapshot.plan
+            payload["plan"] = snapshot.plan ?? NSNull()
             payload["source"] = snapshot.source
             payload["windows"] = snapshot.windows.map { window -> [String: Any] in
                 var item: [String: Any] = [
@@ -85,13 +109,32 @@ public enum ProbeRunner {
         case let .failed(message, hint):
             payload["state"] = "failed"
             payload["error"] = message
+            payload["hint"] = hint ?? NSNull()
+        }
+        return Self.encode(payload) ?? "{\"provider\":\"\(report.info.id.rawValue)\",\"state\":\"encodeFailed\"}"
+    }
+
+    private static func jsonLine(
+        info: ProviderInfo,
+        detection: String,
+        state: String,
+        hint: String? = nil) -> String
+    {
+        var payload: [String: Any] = [
+            "provider": info.id.rawValue,
+            "detection": detection,
+            "state": state,
+        ]
+        if let hint {
             payload["hint"] = hint
         }
-        guard let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]),
-              let string = String(data: data, encoding: .utf8)
-        else {
-            return "{\"provider\":\"\(report.info.id.rawValue)\",\"state\":\"encodeFailed\"}"
+        return Self.encode(payload) ?? "{\"provider\":\"\(info.id.rawValue)\",\"state\":\"encodeFailed\"}"
+    }
+
+    private static func encode(_ payload: [String: Any]) -> String? {
+        guard let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]) else {
+            return nil
         }
-        return string
+        return String(data: data, encoding: .utf8)
     }
 }

@@ -1,6 +1,20 @@
 import Foundation
 
 public enum Formatting {
+    private static let resetDateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.dateFormat = "M月d日 HH:mm 重置"
+        return formatter
+    }()
+
+    private static let updatedDateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.dateFormat = "M月d日 HH:mm"
+        return formatter
+    }()
+
     public static func percent(_ value: Double?) -> String {
         guard let value else { return "—" }
         return "\(Int(value.rounded()))%"
@@ -27,10 +41,7 @@ public enum Formatting {
             if hours == 0 { return "\(days) 天后重置" }
             return "\(days) 天 \(hours) 小时后重置"
         }
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "zh_CN")
-        formatter.dateFormat = "M月d日 HH:mm 重置"
-        return formatter.string(from: date)
+        return self.resetDateFormatter.string(from: date)
     }
 
     public static func updatedDescription(_ date: Date?, now: Date = Date()) -> String {
@@ -39,10 +50,7 @@ public enum Formatting {
         if interval < 45 { return "刚刚更新" }
         if interval < 3600 { return "\(Int(interval / 60)) 分钟前更新" }
         if interval < 86_400 { return "\(Int(interval / 3600)) 小时前更新" }
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "zh_CN")
-        formatter.dateFormat = "M月d日 HH:mm"
-        return "\(formatter.string(from: date)) 更新"
+        return "\(self.updatedDateFormatter.string(from: date)) 更新"
     }
 
     public static func planLabel(_ raw: String?) -> String? {

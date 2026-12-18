@@ -288,6 +288,14 @@ final class StatusItemController: NSObject {
         menu.addItem(launch)
 
         menu.addItem(.separator())
+        let settings = NSMenuItem(
+            title: "菜单栏显示…",
+            action: #selector(self.openMenuBarSettings),
+            keyEquivalent: "")
+        settings.target = self
+        menu.addItem(settings)
+
+        menu.addItem(.separator())
         let quit = NSMenuItem(title: "退出 TokenBar", action: #selector(self.quit), keyEquivalent: "q")
         quit.target = self
         menu.addItem(quit)
@@ -320,6 +328,11 @@ final class StatusItemController: NSObject {
         } catch {
             NSSound.beep()
         }
+    }
+
+    @objc private func openMenuBarSettings() {
+        self.store.isShowingMenuBarSettings = true
+        self.showPopover()
     }
 
     @objc private func quit() {
