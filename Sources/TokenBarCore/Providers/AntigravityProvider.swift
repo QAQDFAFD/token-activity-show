@@ -207,6 +207,9 @@ public struct AntigravityProvider: ProviderAdapter {
         environment["AGY_CLI_DISABLE_AUTO_UPDATE"] = "true"
         // If the CLI is signed out, do not let it open a browser behind our back.
         environment["BROWSER"] = "/usr/bin/false"
+        for (key, value) in paths.antigravityStorageEnvironment {
+            environment[key] = value
+        }
         if let helperDirectory = try? self.noBrowserDirectory(paths: paths) {
             environment["PATH"] = "\(helperDirectory.path):\(environment["PATH"] ?? paths.pathEnvironment)"
         }

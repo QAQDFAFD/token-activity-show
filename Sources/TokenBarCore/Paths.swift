@@ -71,6 +71,50 @@ public struct Paths: Sendable {
             || self.fileExists(self.home.appendingPathComponent("Applications/Antigravity.app"))
     }
 
+    public var antigravityTokenFile: URL {
+        self.home.appendingPathComponent(".gemini/antigravity-cli/antigravity-oauth-token")
+    }
+
+    public var antigravityLegacyTokenFile: URL {
+        self.home.appendingPathComponent(".gemini/oauth_creds.json")
+    }
+
+    public var antigravityAccountsFile: URL {
+        self.appSupport.appendingPathComponent("antigravity-accounts.json")
+    }
+
+    /// Matches the credential store `agy` itself prefers on this machine.
+    /// Tests and `TOKENBAR_HOME` previews stay on file storage so they never touch the real keychain.
+    public var antigravityUsesSystemKeychain: Bool {
+        guard self.home.standardizedFileURL.path
+            == FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL.path
+        else { return false }
+        guard Self.clean(self.environment["TOKENBAR_HOME"]) == nil else { return false }
+
+        if let forced = self.environment["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"]?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased(),
+           !forced.isEmpty,
+           forced != "0",
+           forced != "false"
+        {
+            return false
+        }
+        let sshVariables = ["SSH_CONNECTION", "SSH_TTY", "SSH_CLIENT"]
+        if sshVariables.contains(where: { !(self.environment[$0] ?? "").isEmpty }) {
+            return false
+        }
+        return FileManager.default.isExecutableFile(atPath: "/usr/bin/security")
+    }
+
+    public var antigravityStorageEnvironment: [String: String] {
+        guard !self.antigravityUsesSystemKeychain else { return [:] }
+        return [
+            "HOME": self.home.path,
+            "AGY_CLI_FORCE_FILE_TOKEN_STORAGE": "1",
+        ]
+    }
+
     public var kimiDirectory: URL {
         if let override = self.environment["KIMI_CODE_HOME"].flatMap(Self.clean) {
             return URL(fileURLWithPath: Self.expand(override, home: self.home), isDirectory: true)

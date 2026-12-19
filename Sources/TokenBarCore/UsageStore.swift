@@ -31,6 +31,7 @@ public final class UsageStore: ObservableObject {
     }
 
     @Published public var isShowingMenuBarSettings = false
+    @Published public private(set) var antigravityAccounts = AntigravityAccountsState.empty
 
     public static let refreshIntervalKey = "TokenBar.refreshInterval"
     public static let displayModeKey = "TokenBar.displayMode"
@@ -39,7 +40,9 @@ public final class UsageStore: ObservableObject {
 
     private let adapters: [any ProviderAdapter]
     private let defaults: UserDefaults
+    private let antigravityAccountManager: AntigravityAccountManager?
     private var autoRefreshTask: Task<Void, Never>?
+    private var antigravityLoginTask: Task<Void, Never>?
 
     public init(
         paths: Paths = Paths(),
@@ -49,6 +52,8 @@ public final class UsageStore: ObservableObject {
     {
         self.defaults = defaults
         self.adapters = adapters ?? ProviderRegistry.adapters(paths: paths)
+        let manager = AntigravityAccountManager(paths: paths)
+        self.antigravityAccountManager = manager
         let stored = defaults.double(forKey: Self.refreshIntervalKey)
         self.refreshInterval = refreshInterval
             ?? (stored > 0 ? stored : Self.defaultRefreshInterval)
@@ -59,6 +64,11 @@ public final class UsageStore: ObservableObject {
            let layout = try? JSONDecoder().decode(MenuBarLayout.self, from: data)
         {
             self.menuBarLayout = layout.normalized
+        }
+        if let snapshot = try? manager.storedSnapshot() {
+            self.antigravityAccounts = AntigravityAccountsState(
+                accounts: snapshot.accounts,
+                currentID: snapshot.currentID)
         }
     }
 
@@ -71,10 +81,19 @@ public final class UsageStore: ObservableObject {
     {
         self.defaults = defaults
         self.adapters = []
+        self.antigravityAccountManager = nil
         self.refreshInterval = refreshInterval
         self.reports = ProviderSort.ordered(previewReports)
         self.lastUpdated = Date()
         self.displayMode = displayMode
+        if previewReports.contains(where: { $0.info.id == .antigravity }) {
+            let account = AntigravityAccount(
+                id: "demo@example.com",
+                email: "demo@example.com")
+            self.antigravityAccounts = AntigravityAccountsState(
+                accounts: [account],
+                currentID: account.id)
+        }
     }
 
     public var activeReports: [ProviderReport] {
@@ -111,6 +130,7 @@ public final class UsageStore: ObservableObject {
                 return ProviderReport(info: adapter.info, state: .needsLogin(hint))
             })
             self.lastRefreshFailed = !self.reports.isEmpty
+            await self.reloadAntigravityAccounts(syncLive: true)
             return
         }
 
@@ -144,6 +164,111 @@ public final class UsageStore: ObservableObject {
         } else {
             self.lastRefreshFailed = !results.isEmpty
         }
+        await self.reloadAntigravityAccounts(syncLive: true)
+    }
+
+    public func switchAntigravityAccount(_ accountID: String) async {
+        guard let manager = self.antigravityAccountManager,
+              !self.antigravityAccounts.isBusy
+        else {
+            return
+        }
+        self.updateAntigravityAccounts {
+            $0.isSwitching = true
+            $0.error = nil
+        }
+        do {
+            let snapshot = try await Task.detached(priority: .userInitiated) {
+                try manager.switchAccount(to: accountID)
+            }.value
+            self.updateAntigravityAccounts {
+                $0.accounts = snapshot.accounts
+                $0.currentID = snapshot.currentID
+                $0.isSwitching = false
+                $0.error = nil
+            }
+            await self.refresh(manual: true)
+        } catch {
+            self.updateAntigravityAccounts {
+                $0.isSwitching = false
+                $0.error = error.localizedDescription
+            }
+        }
+    }
+
+    public func addAntigravityAccount() {
+        guard let manager = self.antigravityAccountManager,
+              !self.antigravityAccounts.isBusy
+        else {
+            return
+        }
+        self.updateAntigravityAccounts {
+            $0.isAdding = true
+            $0.error = nil
+        }
+        self.antigravityLoginTask?.cancel()
+        self.antigravityLoginTask = Task { [weak self] in
+            do {
+                let snapshot = try await manager.addAccount()
+                guard let self else { return }
+                self.antigravityLoginTask = nil
+                self.updateAntigravityAccounts {
+                    $0.accounts = snapshot.accounts
+                    $0.currentID = snapshot.currentID
+                    $0.isAdding = false
+                    $0.error = nil
+                }
+                await self.refresh(manual: true)
+            } catch AntigravityAccountError.cancelled {
+                guard let self else { return }
+                self.antigravityLoginTask = nil
+                self.updateAntigravityAccounts {
+                    $0.isAdding = false
+                    $0.error = nil
+                }
+                await self.reloadAntigravityAccounts(syncLive: true)
+            } catch {
+                guard let self else { return }
+                self.antigravityLoginTask = nil
+                self.updateAntigravityAccounts {
+                    $0.isAdding = false
+                    $0.error = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    public func cancelAntigravityLogin() {
+        self.antigravityLoginTask?.cancel()
+    }
+
+    private func updateAntigravityAccounts(
+        _ update: (inout AntigravityAccountsState) -> Void)
+    {
+        var state = self.antigravityAccounts
+        update(&state)
+        self.antigravityAccounts = state
+    }
+
+    private func reloadAntigravityAccounts(syncLive: Bool) async {
+        guard let manager = self.antigravityAccountManager else { return }
+        if syncLive, self.antigravityAccounts.isBusy { return }
+        do {
+            let snapshot: AntigravityAccountsSnapshot
+            if syncLive {
+                snapshot = try await Task.detached(priority: .utility) {
+                    try manager.syncLiveAccount()
+                }.value
+            } else {
+                snapshot = try manager.storedSnapshot()
+            }
+            self.updateAntigravityAccounts {
+                $0.accounts = snapshot.accounts
+                $0.currentID = snapshot.currentID
+            }
+        } catch {
+            // Keep stored accounts visible if the live credential store is temporarily unavailable.
+        }
     }
 
     public func startAutoRefresh() {
@@ -170,5 +295,6 @@ public final class UsageStore: ObservableObject {
 
     deinit {
         self.autoRefreshTask?.cancel()
+        self.antigravityLoginTask?.cancel()
     }
 }

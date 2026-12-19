@@ -6,6 +6,10 @@ struct ProviderCardView: View {
     let report: ProviderReport
     let now: Date
     let displayMode: UsageDisplayMode
+    var antigravityAccounts: AntigravityAccountsState = .empty
+    var onSwitchAntigravityAccount: (String) -> Void = { _ in }
+    var onAddAntigravityAccount: () -> Void = {}
+    var onCancelAntigravityLogin: () -> Void = {}
 
     @State private var hovering = false
 
@@ -42,20 +46,10 @@ struct ProviderCardView: View {
                     PlanPill(text: plan)
                 }
                 Spacer(minLength: 0)
-                if let url = self.report.info.dashboardURL {
-                    Button {
-                        NSWorkspace.shared.open(url)
-                    } label: {
-                        Image(systemName: "arrow.up.right")
-                            .font(.system(size: 9.5, weight: .semibold))
-                            .foregroundStyle(self.hovering ? Color.primary : Color.secondary.opacity(0.65))
-                            .frame(width: 16, height: 16)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .help("打开 \(self.report.info.shortName) 用量页面")
-                    .accessibilityLabel("打开 \(self.report.info.name) 用量页面")
-                }
+            }
+
+            if self.report.info.id == .antigravity {
+                self.accountSection
             }
 
             if !snapshot.windows.isEmpty {
@@ -109,22 +103,27 @@ struct ProviderCardView: View {
         detail: String?,
         messageColor: Color) -> some View
     {
-        HStack(alignment: .top, spacing: 8) {
-            ProviderLogo(info: self.report.info)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.system(size: 12.5, weight: .semibold))
-                Text(message)
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(messageColor)
-                if let detail {
-                    Text(detail)
-                        .font(.system(size: 9.5))
-                        .foregroundStyle(.tertiary)
-                        .fixedSize(horizontal: false, vertical: true)
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .top, spacing: 8) {
+                ProviderLogo(info: self.report.info)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.system(size: 12.5, weight: .semibold))
+                    Text(message)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(messageColor)
+                    if let detail {
+                        Text(detail)
+                            .font(.system(size: 9.5))
+                            .foregroundStyle(.tertiary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
+                Spacer(minLength: 0)
             }
-            Spacer(minLength: 0)
+            if self.report.info.id == .antigravity {
+                self.accountSection
+            }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 9)
@@ -136,6 +135,23 @@ struct ProviderCardView: View {
             }
         }
     }
+
+    private var accountSection: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            AntigravityAccountControl(
+                state: self.antigravityAccounts,
+                onSwitch: self.onSwitchAntigravityAccount,
+                onAdd: self.onAddAntigravityAccount,
+                onCancelLogin: self.onCancelAntigravityLogin)
+            if let error = self.antigravityAccounts.error, !error.isEmpty {
+                Text(error)
+                    .font(.system(size: 9.5))
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(.leading, 28)
+    }
 }
 
 private struct PlanPill: View {
@@ -146,6 +162,167 @@ private struct PlanPill: View {
             .font(.system(size: 10))
             .foregroundStyle(.secondary)
             .lineLimit(1)
+    }
+}
+
+private struct AntigravityAccountControl: View {
+    let state: AntigravityAccountsState
+    let onSwitch: (String) -> Void
+    let onAdd: () -> Void
+    let onCancelLogin: () -> Void
+
+    private enum Confirmation: Identifiable {
+        case switchAccount(AntigravityAccount)
+        case addAccount
+
+        var id: String {
+            switch self {
+            case let .switchAccount(account):
+                return "switch-\(account.id)"
+            case .addAccount:
+                return "add"
+            }
+        }
+
+        var message: String {
+            switch self {
+            case let .switchAccount(account):
+                return "将把 \(account.email) 的 token 写入本机 agy 登录凭据（钥匙串或 token 文件），额度仍由官方 agy 读取。正在运行的 agy 会话可能继续使用旧账号。"
+            case .addAccount:
+                return "将调用官方 agy login 打开浏览器登录新账号。已有账号会先保存到 TokenBar；取消登录不会丢失已保存的账号。"
+            }
+        }
+    }
+
+    @State private var confirmation: Confirmation?
+
+    private var alertTitle: String {
+        switch self.confirmation {
+        case let .switchAccount(account):
+            return "切换到 \(account.email)？"
+        case .addAccount:
+            return "添加 Google 账号？"
+        case nil:
+            return "Antigravity 账号"
+        }
+    }
+
+    private var accountTitle: String {
+        if self.state.isSwitching { return "切换中…" }
+        if let current = self.state.current { return current.email }
+        return self.state.accounts.isEmpty ? "登录 Antigravity 账号" : "切换账号"
+    }
+
+    var body: some View {
+        Group {
+            if self.state.isAdding {
+                HStack(spacing: 5) {
+                    ProgressView()
+                        .controlSize(.mini)
+                    Text("等待浏览器登录…")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(.secondary)
+                    Button("取消") {
+                        self.onCancelLogin()
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background {
+                    Capsule(style: .continuous)
+                        .fill(Color.primary.opacity(0.055))
+                }
+                .help("已打开 agy 登录页；完成登录后会自动刷新")
+            } else {
+                Menu {
+                    ForEach(self.state.accounts) { account in
+                        Button {
+                            guard account.id != self.state.currentID else { return }
+                            self.confirmation = .switchAccount(account)
+                        } label: {
+                            if account.id == self.state.currentID {
+                                Label(account.email, systemImage: "checkmark")
+                            } else {
+                                Text(account.email)
+                            }
+                        }
+                        .disabled(self.state.isBusy)
+                    }
+                    if !self.state.accounts.isEmpty {
+                        Divider()
+                    }
+                    Button {
+                        self.confirmation = .addAccount
+                    } label: {
+                        Label("添加 Google 账号…", systemImage: "person.badge.plus")
+                    }
+                    .disabled(self.state.isBusy)
+                } label: {
+                    HStack(spacing: 5) {
+                        if self.state.isSwitching {
+                            ProgressView()
+                                .controlSize(.mini)
+                        } else {
+                            Image(systemName: "person.crop.circle")
+                                .font(.system(size: 11))
+                        }
+                        Text(self.accountTitle)
+                            .font(.system(size: 10, weight: .medium))
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .frame(maxWidth: 204, alignment: .leading)
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 7.5, weight: .semibold))
+                    }
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background {
+                        Capsule(style: .continuous)
+                            .fill(Color.primary.opacity(0.055))
+                    }
+                }
+                .menuStyle(.button)
+                .buttonStyle(.plain)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .disabled(self.state.isBusy)
+                .help("切换 Antigravity 账号")
+                .accessibilityLabel("Antigravity 当前账号")
+                .accessibilityValue(self.state.current?.email ?? "未登录")
+            }
+        }
+        .alert(
+            self.alertTitle,
+            isPresented: Binding(
+                get: { self.confirmation != nil },
+                set: { if !$0 { self.confirmation = nil } }),
+            presenting: self.confirmation)
+        { confirmation in
+            switch confirmation {
+            case let .switchAccount(account):
+                Button("切换") {
+                    self.confirmation = nil
+                    self.onSwitch(account.id)
+                }
+                Button("取消", role: .cancel) {
+                    self.confirmation = nil
+                }
+            case .addAccount:
+                Button("继续登录") {
+                    self.confirmation = nil
+                    self.onAdd()
+                }
+                Button("取消", role: .cancel) {
+                    self.confirmation = nil
+                }
+            }
+        } message: { confirmation in
+            Text(confirmation.message)
+        }
     }
 }
 

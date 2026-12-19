@@ -24,9 +24,10 @@ public struct TokenBarConfig: Codable, Sendable, Equatable {
 
 /// Reads the optional plaintext token file at `~/.config/tokenbar/config.json`.
 ///
-/// TokenBar deliberately does **not** read the macOS Keychain. Reading another app's Keychain item
+/// This store deliberately does **not** read the macOS Keychain. Reading another app's Keychain item
 /// prompts for authorization, and ad-hoc signed development builds invalidate "Always Allow" on every
-/// rebuild. Providers therefore use their own credential files, environment variables, or this file.
+/// rebuild. Other providers therefore use their own credential files, environment variables, or this
+/// file. Antigravity account switching has its own explicit opt-in path for `agy`'s credential store.
 public final class ConfigStore: @unchecked Sendable {
     public static let shared = ConfigStore()
 

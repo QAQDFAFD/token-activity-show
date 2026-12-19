@@ -144,7 +144,17 @@ struct PopoverView: View {
             ProviderCardView(
                 report: report,
                 now: self.now,
-                displayMode: self.store.displayMode)
+                displayMode: self.store.displayMode,
+                antigravityAccounts: self.store.antigravityAccounts,
+                onSwitchAntigravityAccount: { accountID in
+                    Task { await self.store.switchAntigravityAccount(accountID) }
+                },
+                onAddAntigravityAccount: {
+                    self.store.addAntigravityAccount()
+                },
+                onCancelAntigravityLogin: {
+                    self.store.cancelAntigravityLogin()
+                })
             if index < self.store.activeReports.count - 1 {
                 Divider()
                     .padding(.leading, 42)
@@ -213,7 +223,7 @@ struct PopoverView: View {
                     .fill(Color.primary.opacity(0.04))
             }
 
-            Text("TokenBar 不读取 macOS 钥匙串；Claude 和 Copilot 的 token 请写入配置文件。")
+            Text("Claude 和 Copilot 的 token 请写入配置文件；TokenBar 不会从钥匙串读取它们。")
                 .font(.system(size: 9.5))
                 .foregroundStyle(.tertiary)
                 .fixedSize(horizontal: false, vertical: true)
