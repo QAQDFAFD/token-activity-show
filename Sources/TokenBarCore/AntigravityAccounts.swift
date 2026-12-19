@@ -90,20 +90,34 @@ public enum AntigravityAccountError: Error, LocalizedError, Equatable, Sendable 
     }
 }
 
+/// `agy` stores its normal and unified OAuth logins separately.
+enum AntigravityCredentialKind: String, Sendable {
+    case legacy
+    case unified
+
+    var keychainAccount: String {
+        switch self {
+        case .legacy:
+            return "antigravity"
+        case .unified:
+            return "antigravity-unified"
+        }
+    }
+}
+
 protocol AntigravityKeychainClient: Sendable {
-    func readSecret() throws -> String?
-    func writeSecret(_ secret: String) throws
-    func deleteSecret() throws
+    func readSecret(account: String) throws -> String?
+    func writeSecret(_ secret: String, account: String) throws
+    func deleteSecret(account: String) throws
 }
 
 struct SystemAntigravityKeychain: AntigravityKeychainClient {
     private static let securityURL = URL(fileURLWithPath: "/usr/bin/security")
     private static let service = "gemini"
-    private static let account = "antigravity"
 
-    func readSecret() throws -> String? {
+    func readSecret(account: String) throws -> String? {
         let result = try Self.run(
-            arguments: ["find-generic-password", "-s", Self.service, "-a", Self.account, "-w"],
+            arguments: ["find-generic-password", "-s", Self.service, "-a", account, "-w"],
             input: nil)
         guard result.status == 0 else {
             let error = String(decoding: result.stderr, as: UTF8.self).lowercased()
@@ -120,17 +134,17 @@ struct SystemAntigravityKeychain: AntigravityKeychainClient {
         return secret.isEmpty ? nil : secret
     }
 
-    func writeSecret(_ secret: String) throws {
-        let command = "add-generic-password -U -s \(Self.service) -a \(Self.account) -w \(secret)\n"
+    func writeSecret(_ secret: String, account: String) throws {
+        let command = "add-generic-password -U -s \(Self.service) -a \(account) -w \(secret)\n"
         let result = try Self.run(arguments: ["-i"], input: Data(command.utf8))
         guard result.status == 0 else {
             throw AntigravityAccountError.keychain("无法写入 macOS 钥匙串中的 agy 凭据")
         }
     }
 
-    func deleteSecret() throws {
+    func deleteSecret(account: String) throws {
         let result = try Self.run(
-            arguments: ["delete-generic-password", "-s", Self.service, "-a", Self.account],
+            arguments: ["delete-generic-password", "-s", Self.service, "-a", account],
             input: nil)
         guard result.status == 0 || result.status == 44 else {
             throw AntigravityAccountError.keychain("无法删除 macOS 钥匙串中的 agy 凭据")
@@ -215,12 +229,34 @@ enum AntigravityTokenCodec {
         return self.normalize(raw)
     }
 
-    static func encodeSecret(_ token: [String: Any], preserving base: [String: Any]?) -> String? {
-        var merged = base ?? [:]
+    static func encodeSecret(
+        _ token: [String: Any],
+        preserving base: [String: Any]?,
+        kind: AntigravityCredentialKind = .legacy) -> String?
+    {
+        // Only reuse metadata from the same account. Copying another account's
+        // `writer_id` or tier metadata into a switched credential can make `agy`
+        // attribute the token to the wrong login.
+        let sameAccount = base.flatMap { self.refreshToken($0) }
+            == self.refreshToken(token)
+        var merged = sameAccount ? (base ?? [:]) : [:]
         merged.removeValue(forKey: "id_token")
         merged.removeValue(forKey: "id_token_email")
+        if kind == .legacy {
+            merged.removeValue(forKey: "unified")
+            merged.removeValue(forKey: "writer_id")
+        }
         for (key, value) in token {
             merged[key] = value
+        }
+        if merged["auth_method"] == nil {
+            merged["auth_method"] = "consumer"
+        }
+        if kind == .unified {
+            merged["unified"] = true
+        } else {
+            merged.removeValue(forKey: "unified")
+            merged.removeValue(forKey: "writer_id")
         }
         guard JSONSerialization.isValidJSONObject(merged),
               let data = try? JSONSerialization.data(withJSONObject: merged, options: [.sortedKeys])
@@ -248,7 +284,7 @@ enum AntigravityTokenCodec {
 
         var nested: [String: Any] = [
             "token": token,
-            "auth_method": JSONValue.string(raw["auth_method"]) ?? "oauth",
+            "auth_method": JSONValue.string(raw["auth_method"]) ?? "consumer",
         ]
         if let idToken = JSONValue.string(raw["id_token"]) {
             nested["id_token"] = idToken
@@ -262,6 +298,16 @@ enum AntigravityTokenCodec {
     static func isValid(_ token: [String: Any]) -> Bool {
         guard let nested = token["token"] as? [String: Any] else { return false }
         return JSONValue.string(nested["refresh_token"]) != nil
+    }
+
+    static func isUnified(_ token: [String: Any]) -> Bool {
+        if let value = token["unified"] as? Bool {
+            return value
+        }
+        if let value = token["unified"] as? NSNumber {
+            return value.boolValue
+        }
+        return false
     }
 
     static func refreshToken(_ token: [String: Any]) -> String? {
@@ -278,10 +324,20 @@ enum AntigravityTokenCodec {
         return JSONValue.string(token["id_token_email"])
     }
 
-    static func fileData(_ token: [String: Any]) -> Data? {
-        guard JSONSerialization.isValidJSONObject(token) else { return nil }
+    static func fileData(
+        _ token: [String: Any],
+        kind: AntigravityCredentialKind) -> Data?
+    {
+        var output = token
+        if kind == .unified {
+            output["unified"] = true
+        } else {
+            output.removeValue(forKey: "unified")
+            output.removeValue(forKey: "writer_id")
+        }
+        guard JSONSerialization.isValidJSONObject(output) else { return nil }
         return try? JSONSerialization.data(
-            withJSONObject: token,
+            withJSONObject: output,
             options: [.prettyPrinted, .sortedKeys])
     }
 
@@ -300,6 +356,7 @@ public struct AntigravityAccountManager: Sendable {
     private struct StoredAccount {
         var id: String
         var email: String
+        var kind: AntigravityCredentialKind
         var token: [String: Any]
         var addedAt: Date
         var updatedAt: Date
@@ -308,6 +365,12 @@ public struct AntigravityAccountManager: Sendable {
     private struct StoredFile {
         var currentID: String?
         var accounts: [StoredAccount] = []
+        var needsMigration = false
+    }
+
+    private struct LiveCredential {
+        var token: [String: Any]
+        var kind: AntigravityCredentialKind
     }
 
     private enum SecureFile {
@@ -372,9 +435,10 @@ public struct AntigravityAccountManager: Sendable {
     public func syncLiveAccount() throws -> AntigravityAccountsSnapshot {
         try Self.withLock {
             var file = try self.loadFile()
-            let changed = try self.syncLive(into: &file)
-            if changed {
+            let liveChanged = try self.syncLive(into: &file)
+            if liveChanged || file.needsMigration {
                 try self.saveFile(file)
+                file.needsMigration = false
             }
             return self.snapshot(from: file)
         }
@@ -391,8 +455,8 @@ public struct AntigravityAccountManager: Sendable {
                 throw AntigravityAccountError.profileNotFound
             }
 
-            let token = file.accounts[index].token
-            try self.writeLiveToken(token)
+            let account = file.accounts[index]
+            try self.writeLiveToken(account.token, kind: account.kind)
             file.currentID = id
             file.accounts[index].updatedAt = Date()
             try self.saveFile(file)
@@ -407,10 +471,12 @@ public struct AntigravityAccountManager: Sendable {
             throw AntigravityAccountError.cliMissing
         }
 
-        let originalLive: [String: Any]? = try Self.withLock {
+        let originalLive: LiveCredential? = try Self.withLock {
             var file = try self.loadFile()
-            if try self.syncLive(into: &file) {
+            let liveChanged = try self.syncLive(into: &file)
+            if liveChanged || file.needsMigration {
                 try self.saveFile(file)
+                file.needsMigration = false
             }
             return try self.readLiveToken()
         }
@@ -469,21 +535,27 @@ public struct AntigravityAccountManager: Sendable {
         }
     }
 
-    private func restoreLiveAfterFailedLogin(original: [String: Any]?) throws {
+    private func restoreLiveAfterFailedLogin(original: LiveCredential?) throws {
         try Self.withLock {
+            let current = try? self.readLiveToken()
+            let currentRefresh = current.flatMap {
+                AntigravityTokenCodec.refreshToken($0.token)
+            }
+            let originalRefresh = original.flatMap {
+                AntigravityTokenCodec.refreshToken($0.token)
+            }
+            let kindChanged = current?.kind != original?.kind
             if let original {
-                let current = try? self.readLiveToken()
-                let currentRefresh = current.flatMap { AntigravityTokenCodec.refreshToken($0) }
-                let originalRefresh = AntigravityTokenCodec.refreshToken(original)
-                if currentRefresh != originalRefresh {
-                    try self.writeLiveToken(original)
+                if current == nil || kindChanged || currentRefresh != originalRefresh {
+                    try self.writeLiveToken(original.token, kind: original.kind)
                 }
-            } else if (try? self.readLiveToken()) != nil {
+            } else if current != nil {
                 try self.removeLiveToken()
             }
             var file = try self.loadFile()
-            if try self.syncLive(into: &file) {
+            if try self.syncLive(into: &file) || file.needsMigration {
                 try self.saveFile(file)
+                file.needsMigration = false
             }
         }
     }
@@ -499,8 +571,8 @@ public struct AntigravityAccountManager: Sendable {
         }
 
         let now = Date()
-        let email = AntigravityTokenCodec.identityEmail(live)
-        let refresh = AntigravityTokenCodec.refreshToken(live)
+        let email = AntigravityTokenCodec.identityEmail(live.token)
+        let refresh = AntigravityTokenCodec.refreshToken(live.token)
         var matchIndex: Int?
         if let refresh {
             matchIndex = file.accounts.firstIndex {
@@ -521,10 +593,14 @@ public struct AntigravityAccountManager: Sendable {
                 account.email = resolvedEmail
                 changed = true
             }
+            if account.kind != live.kind {
+                account.kind = live.kind
+                changed = true
+            }
             if AntigravityTokenCodec.jsonData(account.token)
-                != AntigravityTokenCodec.jsonData(live)
+                != AntigravityTokenCodec.jsonData(live.token)
             {
-                account.token = live
+                account.token = live.token
                 account.updatedAt = now
                 changed = true
             }
@@ -549,7 +625,8 @@ public struct AntigravityAccountManager: Sendable {
         file.accounts.append(StoredAccount(
             id: id,
             email: resolvedEmail,
-            token: live,
+            kind: live.kind,
+            token: live.token,
             addedAt: now,
             updatedAt: now))
         file.currentID = id
@@ -583,6 +660,7 @@ public struct AntigravityAccountManager: Sendable {
             throw AntigravityAccountError.storage("Antigravity 账号文件格式无法解析")
         }
 
+        let version = (root["version"] as? NSNumber)?.intValue ?? 1
         let currentID = JSONValue.string(root["currentID"])
         var accounts: [StoredAccount] = []
         for case let item as [String: Any] in (root["accounts"] as? [Any] ?? []) {
@@ -593,6 +671,8 @@ public struct AntigravityAccountManager: Sendable {
             else {
                 continue
             }
+            let kind = AntigravityCredentialKind(
+                rawValue: JSONValue.string(item["kind"]) ?? "") ?? .legacy
             let addedAt = JSONValue.double(item["addedAt"])
                 .map { Date(timeIntervalSince1970: $0) } ?? Date()
             let updatedAt = JSONValue.double(item["updatedAt"])
@@ -600,21 +680,26 @@ public struct AntigravityAccountManager: Sendable {
             accounts.append(StoredAccount(
                 id: id,
                 email: email,
+                kind: kind,
                 token: token,
                 addedAt: addedAt,
                 updatedAt: updatedAt))
         }
-        return StoredFile(currentID: currentID, accounts: accounts)
+        return StoredFile(
+            currentID: currentID,
+            accounts: accounts,
+            needsMigration: version < 2)
     }
 
     private func saveFile(_ file: StoredFile) throws {
         let root: [String: Any] = [
-            "version": 1,
+            "version": 2,
             "currentID": file.currentID ?? NSNull(),
             "accounts": file.accounts.map { account -> [String: Any] in
                 [
                     "id": account.id,
                     "email": account.email,
+                    "kind": account.kind.rawValue,
                     "token": account.token,
                     "addedAt": account.addedAt.timeIntervalSince1970,
                     "updatedAt": account.updatedAt.timeIntervalSince1970,
@@ -635,33 +720,41 @@ public struct AntigravityAccountManager: Sendable {
         }
     }
 
-    private func readLiveToken() throws -> [String: Any]? {
+    private func readLiveToken() throws -> LiveCredential? {
         switch self.mode {
         case .file:
-            return try self.readTokenFile()
+            return self.readTokenFile()
         case let .keychain(client):
-            var keychainError: Error?
-            do {
-                if let secret = try client.readSecret(),
-                   let token = AntigravityTokenCodec.decodeSecret(secret),
-                   AntigravityTokenCodec.isValid(token)
-                {
-                    return token
-                }
-            } catch {
-                keychainError = error
+            // `agy` prefers `antigravity-unified` whenever that item exists, so
+            // never silently report the legacy item if reading unified fails.
+            if let token = try self.readKeychainToken(client: client, kind: .unified) {
+                return LiveCredential(token: token, kind: .unified)
             }
-            if let token = try self.readTokenFile() {
-                return token
+            if let token = try self.readKeychainToken(client: client, kind: .legacy) {
+                return LiveCredential(token: token, kind: .legacy)
             }
-            if let keychainError {
-                throw keychainError
+            // Only fall back to a legacy token file when neither keychain item exists.
+            if let live = self.readTokenFile() {
+                return live
             }
             return nil
         }
     }
 
-    private func readTokenFile() throws -> [String: Any]? {
+    private func readKeychainToken(
+        client: any AntigravityKeychainClient,
+        kind: AntigravityCredentialKind) throws -> [String: Any]?
+    {
+        guard let secret = try client.readSecret(account: kind.keychainAccount),
+              let token = AntigravityTokenCodec.decodeSecret(secret),
+              AntigravityTokenCodec.isValid(token)
+        else {
+            return nil
+        }
+        return token
+    }
+
+    private func readTokenFile() -> LiveCredential? {
         for url in [self.paths.antigravityTokenFile, self.paths.antigravityLegacyTokenFile] {
             guard let data = try? Data(contentsOf: url) else { continue }
             guard let object = try? JSONSerialization.jsonObject(with: data),
@@ -671,68 +764,124 @@ public struct AntigravityAccountManager: Sendable {
             else {
                 continue
             }
-            return token
+            let kind: AntigravityCredentialKind = AntigravityTokenCodec.isUnified(token)
+                ? .unified
+                : .legacy
+            return LiveCredential(token: token, kind: kind)
         }
         return nil
     }
 
-    private func writeLiveToken(_ token: [String: Any]) throws {
+    private func writeLiveToken(
+        _ token: [String: Any],
+        kind: AntigravityCredentialKind) throws
+    {
         guard AntigravityTokenCodec.isValid(token) else {
             throw AntigravityAccountError.invalidCredential
         }
         switch self.mode {
         case .file:
-            guard let data = AntigravityTokenCodec.fileData(token) else {
-                throw AntigravityAccountError.invalidCredential
-            }
-            do {
-                try SecureFile.write(data, to: self.paths.antigravityTokenFile)
-            } catch {
-                throw AntigravityAccountError.storage("无法写入 agy token 文件")
-            }
+            try self.writeTokenFile(token, kind: kind)
         case let .keychain(client):
-            let existing = try client.readSecret().flatMap {
+            let account = kind.keychainAccount
+            let existing = try? client.readSecret(account: account).flatMap {
                 AntigravityTokenCodec.decodeSecret($0)
             }
-            guard let encoded = AntigravityTokenCodec.encodeSecret(token, preserving: existing) else {
+            guard let encoded = AntigravityTokenCodec.encodeSecret(
+                token,
+                preserving: existing,
+                kind: kind)
+            else {
                 throw AntigravityAccountError.invalidCredential
             }
-            try client.writeSecret(encoded)
-            guard let secret = try client.readSecret(),
+            try client.writeSecret(encoded, account: account)
+            guard let secret = try client.readSecret(account: account),
                   let written = AntigravityTokenCodec.decodeSecret(secret),
                   AntigravityTokenCodec.refreshToken(written)
                     == AntigravityTokenCodec.refreshToken(token)
             else {
                 throw AntigravityAccountError.keychain("写入 macOS 钥匙串后校验失败")
             }
-            let mirror = self.paths.antigravityTokenFile
-            if self.paths.fileExists(mirror),
-               let data = AntigravityTokenCodec.fileData(token)
-            {
-                try SecureFile.write(data, to: mirror)
+            if kind == .legacy {
+                // `agy` prefers the unified keychain item whenever it exists, so a
+                // legacy switch must remove it to make the legacy token authoritative.
+                try client.deleteSecret(
+                    account: AntigravityCredentialKind.unified.keychainAccount)
             }
+            let mirror = self.paths.antigravityTokenFile
+            if self.paths.fileExists(mirror) {
+                try self.writeTokenFile(token, kind: kind)
+            }
+        }
+        self.updateUnifiedSessionFlag(for: kind)
+    }
+
+    private func writeTokenFile(
+        _ token: [String: Any],
+        kind: AntigravityCredentialKind) throws
+    {
+        guard let data = AntigravityTokenCodec.fileData(token, kind: kind) else {
+            throw AntigravityAccountError.invalidCredential
+        }
+        do {
+            try SecureFile.write(data, to: self.paths.antigravityTokenFile)
+        } catch {
+            throw AntigravityAccountError.storage("无法写入 agy token 文件")
+        }
+    }
+
+    private func updateUnifiedSessionFlag(for kind: AntigravityCredentialKind) {
+        let url = self.paths.antigravityUnifiedSessionFile
+        let fileManager = FileManager.default
+        switch kind {
+        case .unified:
+            guard !fileManager.fileExists(atPath: url.path) else { return }
+            do {
+                try fileManager.createDirectory(
+                    at: url.deletingLastPathComponent(),
+                    withIntermediateDirectories: true)
+                try Data().write(to: url)
+                try? fileManager.setAttributes(
+                    [.posixPermissions: 0o600],
+                    ofItemAtPath: url.path)
+            } catch {
+                // The token itself is authoritative; this marker only mirrors agy's
+                // unified-session state and is recreated by the next `agy login`.
+            }
+        case .legacy:
+            try? fileManager.removeItem(at: url)
         }
     }
 
     private func removeLiveToken() throws {
-        switch self.mode {
-        case .file:
-            break
-        case let .keychain(client):
-            do {
-                try client.deleteSecret()
-            } catch {
-                throw AntigravityAccountError.keychain("无法清理 macOS 钥匙串中的 agy 凭据")
+        var keychainError: Error?
+        if case let .keychain(client) = self.mode {
+            for kind in [AntigravityCredentialKind.unified, .legacy] {
+                do {
+                    try client.deleteSecret(account: kind.keychainAccount)
+                } catch {
+                    if keychainError == nil {
+                        keychainError = error
+                    }
+                }
             }
         }
         let fileManager = FileManager.default
+        var fileError = false
         for url in [self.paths.antigravityTokenFile, self.paths.antigravityLegacyTokenFile] {
             guard fileManager.fileExists(atPath: url.path) else { continue }
             do {
                 try fileManager.removeItem(at: url)
             } catch {
-                throw AntigravityAccountError.storage("无法清理 agy token 文件")
+                fileError = true
             }
+        }
+        try? fileManager.removeItem(at: self.paths.antigravityUnifiedSessionFile)
+        if let keychainError {
+            throw keychainError
+        }
+        if fileError {
+            throw AntigravityAccountError.storage("无法清理 agy token 文件")
         }
     }
 }

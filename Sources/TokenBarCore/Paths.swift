@@ -79,6 +79,10 @@ public struct Paths: Sendable {
         self.home.appendingPathComponent(".gemini/oauth_creds.json")
     }
 
+    public var antigravityUnifiedSessionFile: URL {
+        self.home.appendingPathComponent(".gemini/antigravity-unified-session")
+    }
+
     public var antigravityAccountsFile: URL {
         self.appSupport.appendingPathComponent("antigravity-accounts.json")
     }

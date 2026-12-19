@@ -10,7 +10,7 @@
 | --- | --- | --- |
 | Claude Code | `~/.claude/.credentials.json` 或 tokenbar 配置文件 | `api.anthropic.com/api/oauth/usage` |
 | OpenAI Codex | `~/.codex/auth.json` | `chatgpt.com/backend-api/wham/usage` |
-| Antigravity | `agy` CLI 本地登录（PATH 或 `ANTIGRAVITY_CLI_PATH`）；账号切换时读写 `agy` 登录凭据 | 本机执行 `agy -p /usage --output-format json` |
+| Antigravity | `agy` CLI 本地登录（PATH 或 `ANTIGRAVITY_CLI_PATH`）；账号切换时读写 `agy` 登录凭据（含 unified 登录） | 本机执行 `agy -p /usage --output-format json` |
 | Cursor | `~/Library/Application Support/Cursor/User/globalStorage/state.vscdb` | `cursor.com/api/usage-summary` |
 | GitHub Copilot | `GH_TOKEN` / `GITHUB_TOKEN`、`~/.config/gh/hosts.yml` 或 tokenbar 配置文件 | `api.github.com/copilot_internal/user` |
 | Kimi Code | `~/.kimi-code/credentials/kimi-code.json` | `api.kimi.com/coding/v1/usages` |
@@ -24,7 +24,7 @@
 - **菜单栏**：动态小柱状图 + 当前最高已用 / 最低剩余百分比（跟随视角）。已用超过 90% 变红。悬停可看所有来源。
 - **菜单栏配置**：齿轮 →「菜单栏显示…」，三根柱子和右侧百分比可分别选择「自动」或具体来源/窗口；“自动”会按额度紧张程度填充，预览会列出每个柱子和百分比当前实际对应的来源与数值。
 - **左键弹窗**：右上角切换「剩余 / 已用」视角（默认剩余）；按来源显示套餐、各额度窗口、百分比、重置倒计时、余额/额外用量，右键来源卡片可打开对应用量页面。**只展示能正常获取额度的来源，登录过期或获取失败不会占位**。空状态里的登录命令点击即可复制。
-- **Antigravity 多账号**：卡片上显示当前 Google 账号，点账号胶囊可在已保存账号间切换，或用官方 `agy login` 添加账号。切换和添加前会弹窗确认，因为 TokenBar 会读写 `agy` 的登录凭据；额度仍然只由官方 `agy` 读取。
+- **Antigravity 多账号**：卡片上显示当前 Google 账号，点账号胶囊可在已保存账号间切换，或用官方 `agy login` 添加账号。切换和添加前会弹窗确认，因为 TokenBar 会读写 `agy` 的登录凭据；额度仍然只由官方 `agy` 读取。TokenBar 会同时识别 `agy` 的普通登录与 unified 登录，并优先读取当前生效的 unified 凭据。
 - **右键菜单**：刷新（弹窗内 ⌘R）、刷新间隔（1/5/15/30/60 分钟）、开机启动、菜单栏显示…、退出。
 - **刷新**：每次打开弹窗都会重新拉取数据；默认每 5 分钟自动刷新；从睡眠唤醒后自动刷新。
 - 没有任何设置窗口。登录状态由各工具自己的 CLI/App 管理；Antigravity 账号切换会在确认后把已保存账号的凭据写回本机 `agy`，添加账号则调用官方 `agy login`。
@@ -84,7 +84,7 @@ swift run TokenBar --dump
 
 - 只读取已知文件、环境变量和 tokenbar 配置文件，不遍历磁盘、不读取浏览器 Cookie、不读取对话正文。
 - 除 Antigravity 账号切换外，TokenBar **不读取 macOS 钥匙串**；Claude、Codex、Copilot、Cursor、Kimi、Nous 等普通额度读取不会触发钥匙串授权。
-- Antigravity 额度始终通过官方 `agy` CLI 读取，不调用第三方中转、反向代理或非官方额度接口。为显示当前账号和切换账号，TokenBar 会在刷新时读取当前 `agy` 登录信息，并在确认后读写 `agy` 的登录凭据（macOS 钥匙串项 `gemini` / `antigravity`，或 `~/.gemini/antigravity-cli/antigravity-oauth-token` token 文件；使用系统钥匙串时可能弹出一次系统授权）。已保存账号的凭据快照存放在 `~/Library/Application Support/TokenBar/antigravity-accounts.json`，文件权限 `0600`，目录 `0700`，仅用于本机切换，不会上传。
+- Antigravity 额度始终通过官方 `agy` CLI 读取，不调用第三方中转、反向代理或非官方额度接口。为显示当前账号和切换账号，TokenBar 会在刷新时读取当前 `agy` 登录信息，并在确认后读写 `agy` 的登录凭据（macOS 钥匙串项 `gemini` / `antigravity` 与 `gemini` / `antigravity-unified`，或 `~/.gemini/antigravity-cli/antigravity-oauth-token` token 文件；使用系统钥匙串时可能弹出一次系统授权）。切换账号时还会同步 `~/.gemini/antigravity-unified-session` 会话标记，并保留 token 属于普通登录还是 unified 登录。已保存账号的凭据快照存放在 `~/Library/Application Support/TokenBar/antigravity-accounts.json`，文件权限 `0600`，目录 `0700`，仅用于本机切换，不会上传。
 - 网络请求只发往各服务商的官方额度接口（Antigravity 由官方 `agy` CLI 发起）；不发送提示词、回复、文件内容或会话日志。
 - 刷新得到的 Claude OAuth 令牌只缓存在 `~/Library/Application Support/TokenBar/credentials.json`，文件权限 `0600`，目录 `0700`；不会回写 Claude Code 自己的凭据文件。
 - Kimi、Codex、Copilot、Cursor 的凭据只读，TokenBar 不刷新、不改写。
@@ -94,7 +94,7 @@ swift run TokenBar --dump
 ## 当前限制
 
 - **Claude Code / GitHub Copilot**：macOS 上这两个工具的凭据默认放在钥匙串。为避免反复弹出系统授权，TokenBar **不读取钥匙串**；请把 token 写入 `~/.config/tokenbar/config.json`（见上文），或使用已有的普通凭据文件。
-- **Antigravity**：通过 `agy -p /usage --output-format json` 读取额度；需要先在终端运行 `agy` 登录。TokenBar 会禁用 `agy` 的自动更新，并在未登录时阻止它自动打开浏览器。`agy` 冷启动约 5–8 秒，弹窗会先显示上次数据，刷新完成后再更新。账号切换会写回 `agy` 登录凭据（钥匙串或 token 文件），正在运行的 `agy` 会话可能继续使用旧账号；默认使用 macOS 登录钥匙串，在 SSH、设置 `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1` 或使用隔离的 `TOKENBAR_HOME` 时改用 token 文件。首次使用时 TokenBar 会自动登记当前登录账号，其余账号通过卡片的「添加 Google 账号…」调用官方 `agy login` 保存；取消或失败的登录会恢复原凭据。
+- **Antigravity**：通过 `agy -p /usage --output-format json` 读取额度；需要先在终端运行 `agy` 登录。TokenBar 会禁用 `agy` 的自动更新，并在未登录时阻止它自动打开浏览器。`agy` 冷启动约 5–8 秒，弹窗会先显示上次数据，刷新完成后再更新。TokenBar 会同时识别普通登录与 unified 登录（钥匙串项 `antigravity` / `antigravity-unified`，或同一个 token 文件中的 `unified` 字段），在刷新后登记账号；切换时会写回对应凭据和 unified 会话标记，正在运行的 `agy` 会话可能继续使用旧账号。默认使用 macOS 登录钥匙串，在 SSH、设置 `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1` 或使用隔离的 `TOKENBAR_HOME` 时改用 token 文件。首次使用时 TokenBar 会自动登记当前登录账号，其余账号通过卡片的「添加 Google 账号…」调用官方 `agy login` 保存；取消或失败的登录会按原来的登录类型恢复凭据。
 - **Cursor**：目前支持明文 JWT 登录令牌；Cursor 新版本的 `cursor-safe-storage:` 加密令牌暂不支持，会提示重新登录。
 - **Kimi Code**：CLI 的 access token 很短（约 15 分钟）。TokenBar 不会刷新它（避免让 CLI 的 refresh token 失效）；过期后该来源不再展示，运行一次 `kimi` 后刷新即可恢复。
 - **Windsurf**：只读本地缓存，数据可能不是最新；需要先在 Windsurf 中登录并启动过一次。
