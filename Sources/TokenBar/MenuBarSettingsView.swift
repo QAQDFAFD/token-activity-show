@@ -88,24 +88,37 @@ struct MenuBarSettingsView: View {
     }
 
     private var preview: some View {
+        let layout = self.layout
+        let reports = self.store.activeReports
+        let mode = self.store.displayMode
         let values = MenuBarLayoutResolver.barValues(
-            layout: self.store.menuBarLayout,
-            reports: self.store.activeReports,
-            mode: self.store.displayMode)
+            layout: layout,
+            reports: reports,
+            mode: mode)
+        let bars = MenuBarLayoutResolver.resolvedBars(layout: layout, reports: reports)
         let title = MenuBarLayoutResolver.titleValue(
-            layout: self.store.menuBarLayout,
-            reports: self.store.activeReports,
-            mode: self.store.displayMode)
+            layout: layout,
+            reports: reports,
+            mode: mode)
+        let titleMetric = MenuBarLayoutResolver.titleMetric(layout: layout, reports: reports)
+        let percentAutomatic = layout.percent.isEmpty
+            || !self.metrics.contains(where: { $0.id == layout.percent })
         let color: Color = if let used = title.used, used >= 90 {
             .red
         } else {
             .primary
         }
 
-        return VStack(alignment: .leading, spacing: 6) {
-            Text("菜单栏预览")
-                .font(.system(size: 9))
-                .foregroundStyle(.tertiary)
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Text("菜单栏预览")
+                    .font(.system(size: 9))
+                    .foregroundStyle(.tertiary)
+                Spacer(minLength: 4)
+                Text("\(mode.label)视角")
+                    .font(.system(size: 9))
+                    .foregroundStyle(.tertiary)
+            }
             HStack(spacing: 7) {
                 Image(nsImage: MeterIcon.makeImage(percents: values))
                     .resizable()
@@ -117,11 +130,63 @@ struct MenuBarSettingsView: View {
                     .foregroundStyle(color)
             }
             .frame(maxWidth: .infinity, alignment: .center)
+
+            VStack(spacing: 4) {
+                ForEach(Array(bars.enumerated()), id: \.offset) { index, bar in
+                    self.previewRow(
+                        label: "柱子 \(index + 1)",
+                        metric: bar.metric,
+                        isAutomatic: bar.isAutomatic,
+                        mode: mode)
+                }
+                self.previewRow(
+                    label: "百分比",
+                    metric: titleMetric,
+                    isAutomatic: percentAutomatic,
+                    mode: mode)
+            }
+            .padding(.top, 1)
         }
         .padding(10)
         .background {
             RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .fill(Color.primary.opacity(0.05))
+        }
+    }
+
+    private func previewRow(
+        label: String,
+        metric: MenuBarMetric?,
+        isAutomatic: Bool,
+        mode: UsageDisplayMode) -> some View
+    {
+        let percent = Formatting.percent(mode.percent(used: metric?.usedPercent))
+
+        return HStack(spacing: 6) {
+            Text(label)
+                .font(.system(size: 9.5))
+                .foregroundStyle(.secondary)
+                .frame(width: 38, alignment: .leading)
+            if isAutomatic {
+                Text("自动")
+                    .font(.system(size: 8.5, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 4)
+                    .padding(.vertical, 1)
+                    .background {
+                        Capsule(style: .continuous)
+                            .fill(Color.primary.opacity(0.07))
+                    }
+            }
+            Text(metric?.title ?? "暂无可用来源")
+                .font(.system(size: 9.5))
+                .foregroundStyle(Color.primary.opacity(metric == nil ? 0.35 : 0.8))
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Spacer(minLength: 4)
+            Text(percent)
+                .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                .foregroundStyle(Color.primary.opacity(metric == nil ? 0.35 : 0.85))
         }
     }
 

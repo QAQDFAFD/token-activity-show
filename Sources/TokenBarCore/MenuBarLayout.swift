@@ -42,6 +42,16 @@ public struct MenuBarMetric: Identifiable, Sendable, Equatable {
     }
 }
 
+public struct MenuBarBarResolution: Sendable, Equatable {
+    public let metric: MenuBarMetric?
+    public let isAutomatic: Bool
+
+    public init(metric: MenuBarMetric?, isAutomatic: Bool) {
+        self.metric = metric
+        self.isAutomatic = isAutomatic
+    }
+}
+
 public enum MenuBarLayoutResolver {
     public static func metrics(from reports: [ProviderReport]) -> [MenuBarMetric] {
         var metrics: [MenuBarMetric] = []
@@ -66,10 +76,9 @@ public enum MenuBarLayoutResolver {
         return metrics
     }
 
-    public static func barValues(
+    public static func resolvedBars(
         layout: MenuBarLayout,
-        reports: [ProviderReport],
-        mode: UsageDisplayMode) -> [Double]
+        reports: [ProviderReport]) -> [MenuBarBarResolution]
     {
         let layout = layout.normalized
         let metrics = self.metrics(from: reports)
@@ -86,17 +95,29 @@ public enum MenuBarLayoutResolver {
 
         let explicitProviders = Set(explicit.values.map(\.provider))
         var autoPool = summaries.filter { !explicitProviders.contains($0.provider) }
-        var values: [Double] = []
+        var resolutions: [MenuBarBarResolution] = []
 
         for index in 0 ..< layout.bars.count {
             if let metric = explicit[index] {
-                values.append(mode.percent(used: metric.usedPercent) ?? 0)
+                resolutions.append(MenuBarBarResolution(metric: metric, isAutomatic: false))
             } else if !autoPool.isEmpty {
-                let metric = autoPool.removeFirst()
-                values.append(mode.percent(used: metric.usedPercent) ?? 0)
+                resolutions.append(MenuBarBarResolution(metric: autoPool.removeFirst(), isAutomatic: true))
+            } else {
+                resolutions.append(MenuBarBarResolution(metric: nil, isAutomatic: true))
             }
         }
-        return values
+        return resolutions
+    }
+
+    public static func barValues(
+        layout: MenuBarLayout,
+        reports: [ProviderReport],
+        mode: UsageDisplayMode) -> [Double]
+    {
+        self.resolvedBars(layout: layout, reports: reports).compactMap { resolution in
+            guard let metric = resolution.metric else { return nil }
+            return mode.percent(used: metric.usedPercent) ?? 0
+        }
     }
 
     public static func titleMetric(

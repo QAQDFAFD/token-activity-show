@@ -40,6 +40,14 @@ final class MenuBarLayoutTests: XCTestCase {
             MenuBarLayoutResolver.barValues(layout: layout, reports: self.reports, mode: .remaining),
             [20, 80, 100])
 
+        let resolved = MenuBarLayoutResolver.resolvedBars(layout: layout, reports: self.reports)
+        XCTAssertEqual(resolved.map(\.metric?.id), [
+            MenuBarLayoutResolver.summaryID(for: .codex),
+            MenuBarLayoutResolver.summaryID(for: .antigravity),
+            MenuBarLayoutResolver.summaryID(for: .cursor),
+        ])
+        XCTAssertEqual(resolved.map(\.isAutomatic), [true, true, true])
+
         let used = MenuBarLayoutResolver.titleValue(layout: layout, reports: self.reports, mode: .used)
         XCTAssertEqual(used.used, 80)
         XCTAssertEqual(used.display, 80)
@@ -61,12 +69,38 @@ final class MenuBarLayoutTests: XCTestCase {
             MenuBarLayoutResolver.barValues(layout: layout, reports: self.reports, mode: .used),
             [0, 80, 20])
 
+        let resolved = MenuBarLayoutResolver.resolvedBars(layout: layout, reports: self.reports)
+        XCTAssertEqual(resolved.map(\.metric?.id), [
+            cursorPlan,
+            MenuBarLayoutResolver.summaryID(for: .codex),
+            MenuBarLayoutResolver.summaryID(for: .antigravity),
+        ])
+        XCTAssertEqual(resolved.map(\.isAutomatic), [false, true, true])
+
         let title = MenuBarLayoutResolver.titleValue(
             layout: layout,
             reports: self.reports,
             mode: .remaining)
         XCTAssertEqual(title.used, 20)
         XCTAssertEqual(title.display, 80)
+    }
+
+    func testResolvedBarsLeaveUnfilledAutomaticSlotsEmpty() {
+        let onlyCodex = Array(self.reports.prefix(1))
+        let resolved = MenuBarLayoutResolver.resolvedBars(
+            layout: .defaultValue,
+            reports: onlyCodex)
+        XCTAssertEqual(resolved.count, 3)
+        XCTAssertEqual(resolved[0].metric?.id, MenuBarLayoutResolver.summaryID(for: .codex))
+        XCTAssertNil(resolved[1].metric)
+        XCTAssertNil(resolved[2].metric)
+        XCTAssertEqual(resolved.map(\.isAutomatic), [true, true, true])
+        XCTAssertEqual(
+            MenuBarLayoutResolver.barValues(
+                layout: .defaultValue,
+                reports: onlyCodex,
+                mode: .used),
+            [80])
     }
 
     func testLayoutNormalizationAndRoundTrip() throws {
